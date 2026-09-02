@@ -1,0 +1,165 @@
+#******************************************************************************
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Copyright 2026 Anton Polstyankin
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+#******************************************************************************
+
+version: '3'
+
+includes:
+  git:
+    taskfile: git.yml
+    internal: true
+
+  symlink:
+    taskfile: symlink.yml
+    internal: true
+
+tasks:
+  #----------------------------------------------------------------------------
+  update-from-git:
+    internal: true
+
+    requires:
+      vars: [DEP_REMOTE_PATH, DEP_LOCAL_PATH, DEP_VERSION]
+
+    vars:
+      DEP_LOCAL_ABS_PATH: '{{.ROOT_DIR}}/{{.DEP_LOCAL_PATH}}'
+
+    cmds:
+      - task: git:clone
+        vars:
+          GIT_REMOTE_REPO: '{{.DEP_REMOTE_PATH}}'
+          GIT_LOCAL_REPO:  '{{.DEP_LOCAL_ABS_PATH}}'
+
+      - task: git:add-to-ignore
+        vars:
+          GIT_IGNORE_EXPR: '/{{.DEP_LOCAL_PATH}}'
+
+      - task: git:update
+        vars:
+          GIT_LOCAL_REPO: '{{.DEP_LOCAL_ABS_PATH}}'
+          GIT_COMMIT:     '{{.DEP_VERSION}}'
+
+  # task: update-from-git
+  #----------------------------------------------------------------------------
+
+  #----------------------------------------------------------------------------
+  update-from-fs:
+    internal: true
+
+    requires:
+      vars: [DEP_REMOTE_PATH, DEP_LOCAL_PATH, DEP_VERSION]
+
+    vars:
+      DEP_ORIGIN: '{{.DEP_REMOTE_PATH}}/{{.DEP_VERSION}}'
+      DEP_LOCAL_ABS_PATH: '{{.ROOT_DIR}}/{{.DEP_LOCAL_PATH}}'
+
+    cmds:
+      - task: symlink:update
+        vars:
+          SYMLINK_FROM: '{{.DEP_ORIGIN}}'
+          SYMLINK_TO:   '{{.DEP_LOCAL_ABS_PATH}}'
+
+      - task: git:add-to-ignore
+        vars:
+          GIT_IGNORE_EXPR: '/{{.DEP_LOCAL_PATH}}'
+
+  # task: update-from-fs
+  #----------------------------------------------------------------------------
+
+  #----------------------------------------------------------------------------
+  update-by-type:
+    internal: true
+
+    requires:
+      vars: [DEP_NAME, DEP_TYPE, DEP_REMOTE_PATH, DEP_LOCAL_PATH, DEP_VERSION]
+
+    preconditions:
+      - sh: 'test -n "{{.DEP_TYPE}}"'
+        msg: The type is not specified for dependency '{{.DEP_NAME}}'
+
+      - sh: '[[ "{{.DEP_TYPE}}" == "git" || "{{.DEP_TYPE}}" == "fs" ]]'
+        msg: Unknown type for dependency '{{.DEP_NAME}}'
+
+      - sh: 'test -n "{{.DEP_REMOTE_PATH}}"'
+        msg: The origin path is not specified for dependency '{{.DEP_NAME}}'
+
+      - sh: 'test -n "{{.DEP_VERSION}}"'
+        msg: The version is not specified for dependency '{{.DEP_NAME}}'
+
+      - sh: 'test -n "{{.DEP_LOCAL_PATH}}"'
+        msg: The local path is not specified for dependency '{{.DEP_NAME}}'
+
+      - sh: '[[ "{{.DEP_LOCAL_PATH}}" != /* ]]'
+        msg: The path to dependency '{{.DEP_NAME}}' must be relative
+
+    cmds:
+      - task: update-from-git
+        if: '[[ "{{.DEP_TYPE}}" == "git" ]]'
+        vars:
+          DEP_LOCAL_PATH:  '{{.DEP_LOCAL_PATH}}'
+          DEP_REMOTE_PATH: '{{.DEP_REMOTE_PATH}}'
+          DEP_VERSION:     '{{.DEP_VERSION}}'
+
+      - task: update-from-fs
+        if: '[[ "{{.DEP_TYPE}}" == "fs" ]]'
+        vars:
+          DEP_LOCAL_PATH:  '{{.DEP_LOCAL_PATH}}'
+          DEP_REMOTE_PATH: '{{.DEP_REMOTE_PATH}}'
+          DEP_VERSION:     '{{.DEP_VERSION}}'
+
+  # task: update-by-type
+  #----------------------------------------------------------------------------
+
+  #----------------------------------------------------------------------------
+  # Update project dependencies specified in the config file (set relative
+  # file path in the DEPS_CONFIG_FILE).
+  #
+  # Config format (YAML):
+  # <dep_name>:
+  #   type: <"git" or "fs">
+  #   path: <local dependency dir>
+  #   origin: <git URL or the dependency origin path in the file system>
+  #   version: <git branch, tag, commit hash or subdirectory name in the origin>
+  #
+  update:
+    requires:
+      vars: ['DEPS_CONFIG_FILE']
+
+    preconditions:
+      - sh: '[[ "{{.DEPS_CONFIG_FILE}}" != /* ]]'
+        msg: The path to config file must be relative
+
+    vars:
+      DEPS_YAML:
+        sh: cat {{.ROOT_DIR}}/{{.DEPS_CONFIG_FILE}}
+      DEPS_DATA:
+        ref: 'fromYaml .DEPS_YAML'
+
+    cmds:
+      - for: { var: DEPS_DATA }
+        task: update-by-type
+        vars:
+          DEP_NAME:        '{{.KEY}}'
+          DEP_TYPE:        '{{.ITEM.type}}'
+          DEP_LOCAL_PATH:  '{{.ITEM.path}}'
+          DEP_REMOTE_PATH: '{{.ITEM.origin}}'
+          DEP_VERSION:     '{{.ITEM.version}}'
+
+  # task: update
+  #----------------------------------------------------------------------------

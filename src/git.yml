@@ -1,0 +1,106 @@
+#******************************************************************************
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Copyright 2026 Anton Polstyankin
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+#******************************************************************************
+
+version: '3'
+
+tasks:
+  #----------------------------------------------------------------------------
+  # Clone the repository from 'GIT_REMOTE_REPO' into 'GIT_LOCAL_REPO'
+  #
+  clone:
+    requires:
+      vars: [GIT_REMOTE_REPO, GIT_LOCAL_REPO]
+
+    preconditions:
+      - sh: git --version
+        msg: 'Git is not installed'
+
+      - sh: git ls-remote "{{.GIT_REMOTE_REPO}}"
+        msg: 'No remote git repository is found: {{.GIT_REMOTE_REPO}}'
+
+    cmds:
+      - cmd: mkdir -p {{.GIT_LOCAL_REPO}}
+        if: '[ ! -d {{.GIT_LOCAL_REPO}} ]'
+
+      - cmd: git clone {{.GIT_REMOTE_REPO}} {{.GIT_LOCAL_REPO}}
+        if: '[ -z "$(ls -A {{.GIT_LOCAL_REPO}})" ]'
+
+  # task: clone
+  #----------------------------------------------------------------------------
+
+  #----------------------------------------------------------------------------
+  # Checkout to the 'GIT_COMMIT' and rebase to the latest commit (if required)
+  #
+  update:
+    requires:
+      vars: [GIT_LOCAL_REPO, GIT_COMMIT]
+
+    vars:
+      GIT_CMD:       git -C {{.GIT_LOCAL_REPO}}
+      GIT_REV_PARSE: git -C {{.GIT_LOCAL_REPO}} rev-parse
+      GIT_STATUS:    git -C {{.GIT_LOCAL_REPO}} status --porcelain
+      GIT_REV_PARSE: git -C {{.GIT_LOCAL_REPO}} rev-parse
+      GIT_CHECK_BR:  git -C {{.GIT_LOCAL_REPO}} show-ref --verify --quiet
+
+    preconditions:
+      - sh: git --version
+        msg: 'Git is not installed'
+
+      - sh: '{{.GIT_REV_PARSE}} --is-inside-work-tree'
+        msg: 'No local git repository is found: {{.GIT_LOCAL_REPO}}'
+
+      - sh: |
+            {{.GIT_REV_PARSE}} --verify {{.GIT_COMMIT}}^{commit} ||
+            {{.GIT_REV_PARSE}} --verify  refs/remotes/origin/{{.GIT_COMMIT}}^{commit}
+        msg: 'Git commit is not found: {{.GIT_COMMIT}}'
+
+      - sh: '[ -z "$({{.GIT_STATUS}})" ]'
+        msg: 'Git repository is dirty: {{.GIT_LOCAL_REPO}}'
+
+    cmds:
+      - cmd: '{{.GIT_CMD}} fetch'
+
+      - cmd: '{{.GIT_CMD}} checkout {{.GIT_COMMIT}}'
+        if: '[ "$({{.GIT_REV_PARSE}} HEAD)" != "$({{.GIT_REV_PARSE}} {{.GIT_COMMIT}})" ]'
+
+      - cmd: '{{.GIT_CMD}} rebase origin {{.GIT_COMMIT}}'
+        if: '{{.GIT_CHECK_BR}} "refs/heads/{{.GIT_COMMIT}}"'
+
+  # task: update
+  #----------------------------------------------------------------------------
+
+  #----------------------------------------------------------------------------
+  # Add expression specified in 'GIT_IGNORE_EXPR' to the '.gitignore' file
+  # (in the 'ROOT_DIR')
+  #
+  add-to-ignore:
+    requires:
+      vars: [GIT_IGNORE_EXPR]
+
+    vars:
+      GIT_IGNORE_FILE: '{{.ROOT_DIR}}/.gitignore'
+
+    if: '! grep -qxF "{{.GIT_IGNORE_EXPR}}" {{.GIT_IGNORE_FILE}}'
+
+    cmds:
+      - cmd: echo "{{.GIT_IGNORE_EXPR}}" >> {{.GIT_IGNORE_FILE}}
+
+  # task: add-to-ignore
+  #----------------------------------------------------------------------------
