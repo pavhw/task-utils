@@ -22,31 +22,59 @@ version: '3'
 
 tasks:
   #----------------------------------------------------------------------------
+  # Configuration is specified in YAML file as:
+  #   <parameter_name>:
+  #     type: <type name>
+  #     value: <expression>
+  #
+  # If you want to insert some content to the package begining, use CONFIG_PKG_PREAMBLE.
+  #
+  # If you want to add something to the begining of the file
+  # (before package defining), use CONFIG_FILE_PREAMBLE.
+  #
+  # Special symbols must be shielded with backslash, for example:
+  #   CONFIG_FILE_PREAMBLE: "\\`include \\\"uvm_macros.svh\\\"\n"
+  #
   create-sv-pkg:
-    vars:
-      CONFIG_NAME: '{{.CONFIG_NAME | default "config"}}'
+    internal: true
+    silent: true
 
-      CONFIG_FILE: "{{.CONFIG_NAME}}.yml"
-      SV_PKG_DIR:  "build/config"
-      SV_PKG_FILE: "{{.SV_PKG_DIR}}/{{.CONFIG_NAME}}_pkg.sv"
+    requires:
+      vars: [CONFIG_YAML_FILE, CONFIG_SV_DIR, CONFIG_NAME]
+
+    vars:
+      SV_PKG_DIR: '{{.ROOT_DIR}}/{{.CONFIG_SV_DIR}}'
+      SV_PKG_FILE: '{{.SV_PKG_DIR}}/{{.CONFIG_NAME}}_pkg.sv'
+      YAML_FILE: '{{.ROOT_DIR}}/{{.CONFIG_YAML_FILE}}'
 
       CONFIG_YAML:
-        sh: cat {{.CONFIG_FILE}}
+        sh: cat {{.YAML_FILE}}
 
       CONFIG_DATA:
         ref: 'fromYaml .CONFIG_YAML'
 
     cmds:
-      - mkdir -p {{.SV_PKG_DIR}}
-      - echo "package {{.CONFIG_NAME}}_pkg;" > "{{.SV_PKG_FILE}}"
+      - cmd: mkdir -p {{.SV_PKG_DIR}}
+        if: '[ ! -d {{.SV_PKG_DIR}} ]'
+
       - |
-        {{range $key, $val := .CONFIG_DATA}}
-          {{if eq $val.type "string"}}
-            echo "    parameter {{$val.type}} {{$key}} = \"{{$val.value}}\";" >> "{{$.SV_PKG_FILE}}"
-          {{else}}
-            echo "    parameter {{$val.type}} {{$key}} = {{$val.value}};" >> "{{$.SV_PKG_FILE}}"
-          {{end}}
+        {{if .CONFIG_FILE_PREAMBLE}}
+            echo "{{.CONFIG_FILE_PREAMBLE}}" > "{{$.SV_PKG_FILE}}"
+            echo "package {{.CONFIG_NAME}}_pkg;" >> "{{.SV_PKG_FILE}}"
+        {{else}}
+            echo "package {{.CONFIG_NAME}}_pkg;" > "{{.SV_PKG_FILE}}"
         {{end}}
-      - |
+        {{if .CONFIG_PKG_PREAMBLE}}
+            echo "{{.CONFIG_PKG_PREAMBLE}}" >> "{{$.SV_PKG_FILE}}"
+        {{end}}
+        {{range $key, $val := .CONFIG_DATA}}
+            {{if eq $val.type "string"}}
+                echo "    parameter {{$val.type}} {{$key}} = \"{{$val.value}}\";" >> "{{$.SV_PKG_FILE}}"
+            {{else}}
+                echo "    parameter {{$val.type}} {{$key}} = {{$val.value}};" >> "{{$.SV_PKG_FILE}}"
+            {{end}}
+        {{end}}
         echo "endpackage: {{.CONFIG_NAME}}_pkg" >> "{{.SV_PKG_FILE}}"
+
+  # task: create-sv-pkg
   #----------------------------------------------------------------------------
